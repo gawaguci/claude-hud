@@ -1,57 +1,68 @@
 ---
-description: Attach an image to your Claude conversation
-allowed-tools: Read, AskUserQuestion, WebFetch, Bash
+description: Open a file picker dialog to select and attach an image to your Claude conversation
+allowed-tools: Read, AskUserQuestion, Bash
 ---
 
-# Attach Image
+# Attach Image via File Picker
 
-This command helps you attach an image to your Claude conversation so you can ask questions about it.
+This command opens a native OS file picker dialog so you can visually browse and select an image file.
 
-## Step 1: Choose Image Source
+## Step 1: Detect Platform
 
-Use AskUserQuestion:
-- header: "Attach Image"
-- question: "How would you like to attach an image?"
-- multiSelect: false
-- options:
-  - "Local file path" - Load an image file from your computer
-  - "URL" - Load an image from a web URL
-  - "Clipboard (paste path)" - Paste a file path from clipboard
+Check the environment context `Platform:` value (do NOT run shell commands for this).
 
-## Step 2: Get Image Input
+- `darwin` → macOS
+- `linux` → Linux
+- `win32` → Windows
 
-**If "Local file path" or "Clipboard (paste path)"**:
+## Step 2: Open Native File Picker Dialog
 
-Use AskUserQuestion:
-- header: "Image File Path"
-- question: "Enter the full path to your image file (e.g. /home/user/photo.png or ~/Desktop/image.jpg):"
+Run the appropriate command for the detected platform:
 
-Then expand `~` to the home directory if present:
+**macOS**:
 ```bash
-echo ~/
+osascript -e 'POSIX path of (choose file with prompt "Select an image" of type {"public.image"})'
 ```
 
-Use the Read tool to load the image from the resolved path.
+**Linux** (try zenity first, fallback to kdialog):
+```bash
+if command -v zenity &>/dev/null; then
+  zenity --file-selection --title="Select an image" \
+    --file-filter="Images (png jpg jpeg gif webp bmp svg)|*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg" \
+    --file-filter="All files|*"
+elif command -v kdialog &>/dev/null; then
+  kdialog --getopenfilename "$HOME" "*.png *.jpg *.jpeg *.gif *.webp *.bmp *.svg|Images"
+else
+  echo "NO_DIALOG"
+fi
+```
 
-Supported formats: PNG, JPG/JPEG, GIF, WEBP, BMP, SVG
+**Windows** (PowerShell):
+```bash
+powershell -Command "
+Add-Type -AssemblyName System.Windows.Forms;
+\$dialog = New-Object System.Windows.Forms.OpenFileDialog;
+\$dialog.Title = 'Select an image';
+\$dialog.Filter = 'Image files (*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp|All files (*.*)|*.*';
+if (\$dialog.ShowDialog() -eq 'OK') { \$dialog.FileName } else { 'CANCELLED' }
+"
+```
 
-**If "URL"**:
+## Step 3: Handle Dialog Result
 
-Use AskUserQuestion:
-- header: "Image URL"
-- question: "Enter the image URL:"
+Capture the output of the command (the selected file path):
 
-Then use WebFetch to load the image from the URL.
+- **If output is empty or `CANCELLED`**: Say "Image selection cancelled." and stop.
+- **If output is `NO_DIALOG`** (Linux only, no dialog tool available): Fall back to AskUserQuestion asking the user to manually enter the image path.
+- **If output is a valid path**: Trim whitespace/newlines from the path, then proceed to Step 4.
 
-## Step 3: Confirm & Display
+## Step 4: Load and Attach the Image
 
-After loading the image:
-1. Display the image inline in the conversation
-2. Say: "Image attached! What would you like to know about this image?"
+Use the Read tool to load the image from the selected path.
+
+Then say: "Image attached! What would you like to know about this image?"
 
 ## Error Handling
 
-- **File not found**: "Could not find the file at that path. Please check the path and try again."
-- **Unsupported format**: "That file type is not supported. Please use PNG, JPG, GIF, or WEBP."
-- **URL fetch failed**: "Could not load the image from that URL. Please check the URL and try again."
-- **User cancels (Esc)**: Say "Image attachment cancelled."
+- **File not found / permission denied**: "Could not open the file. Please check that the file exists and you have permission to read it."
+- **Unsupported format**: "That file type is not supported. Please select a PNG, JPG, GIF, or WEBP image."
